@@ -35,7 +35,6 @@ jobs:
           --health-interval 3s --health-timeout 3s --health-retries 20
     env:
       DATABASE_URL: postgresql://school:school@localhost:5432/school
-      TEST_DATABASE_URL: postgresql://school:school@localhost:5432/school_test
       JWT_SECRET: ci-secret
       SMTP_HOST: localhost
       SMTP_PORT: "1025"
@@ -57,25 +56,22 @@ jobs:
       - name: Install Playwright's browser and OS dependencies
         run: pnpm --filter @school/e2e exec playwright install --with-deps chromium
 
-      # The postgres service only creates the database named in
-      # POSTGRES_DB (school). Locally, docker-compose mounts
-      # docker/postgres-init.sql to also create school_test, but a service
-      # container here can't mount a file, so school_test doesn't exist
-      # yet. Create it explicitly, tolerating a second run.
-      - name: Create the test database
+      # Test code imports through path aliases only (eslint.config.mjs), and
+      # the API suite and the shared client must type-check on their own:
+      # Vitest strips types without checking them.
+      - name: Lint and type-check the test code
         run: |
-          export PGPASSWORD=school
-          psql -h localhost -U school -d school -tAc \
-            "SELECT 1 FROM pg_database WHERE datname = 'school_test'" | grep -q 1 \
-            || psql -h localhost -U school -d school -c "CREATE DATABASE school_test"
+          pnpm lint:tests
+          pnpm --filter @school/api typecheck:test
+          pnpm --filter @school/api-client typecheck
 
       # The browser suite (run by `pnpm test`, below) drives the API and web
       # servers started further down, and those read DATABASE_URL — the
       # `school` database, not `school_test`. Reset and seed it now so
       # student@example.com and friends exist before those servers start.
-      # This is a separate database from the one the API's own integration
-      # suite uses: that suite points itself at TEST_DATABASE_URL and
-      # manages its own migrations in test/global-setup.ts.
+      # The API suite does not use this database at all: it starts its own
+      # Postgres container (testcontainers, through the runner's Docker) and
+      # gives every Vitest worker a database of its own.
       - name: Seed the database for the browser suite
         run: pnpm --filter @school/api db:reset
 
@@ -121,13 +117,14 @@ jobs:
             || { echo "::error::Web app did not start"; cat /tmp/web.log; exit 1; }
 
       # pnpm test runs @school/shared's unit suite, @school/api's unit
-      # suite, @school/api's integration suite, @school/web's component
-      # suite, and @school/e2e's browser suite, in that order (see the root
-      # package.json "test" script). The integration suite's own
-      # globalSetup runs `prisma migrate deploy` against TEST_DATABASE_URL
-      # before its first test, so no separate migration step is needed for
-      # it here. The browser suite instead drives the API and web servers
-      # started above, over the `school` database seeded above.
+      # suite, @school/api's API suite, @school/web's component suite, and
+      # @school/e2e's browser suite, in that order (see the root
+      # package.json "test" script). The API suite's globalSetup starts a
+      # Postgres container, runs `prisma migrate deploy` into a template
+      # database and clones one database per worker from it, so no
+      # migration step is needed for it here. The browser suite instead
+      # drives the API and web servers started above, over the `school`
+      # database seeded above.
       - run: pnpm test
 
   boot:

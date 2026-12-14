@@ -24,10 +24,11 @@ dependencies. `pnpm install` also generates the Prisma client from
 compile, so re-run `pnpm install` after changing the schema.
 
 The API reads `apps/api/.env` — and only that file — for `DATABASE_URL`,
-`TEST_DATABASE_URL`, `JWT_SECRET` and the SMTP settings. It is loaded
-explicitly by the API, the seed script and the integration suite, so the path
-above matters: a `.env` at the repository root is not read by anything. Real
-environment variables always win over the file, so CI can export them instead.
+`JWT_SECRET` and the SMTP settings. It is loaded explicitly by the API and the
+seed script, so the path above matters: a `.env` at the repository root is not
+read by anything. Real environment variables always win over the file, so CI
+can export them instead. The API test suite reads neither: it starts its own
+Postgres container (see [`docs/testing-guide.md`](docs/testing-guide.md)).
 
 ## Running the app
 

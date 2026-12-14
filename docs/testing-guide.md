@@ -1,8 +1,8 @@
 # Testing guide
 
-This project has four levels of automated tests: unit tests and API
-integration tests, both run under Jest; component tests, run under Vitest;
-and browser tests, run under Playwright. This guide covers what each is
+This project has four levels of automated tests: unit tests, run under
+Jest; API tests and component tests, run under Vitest; and browser tests,
+run under Playwright. This guide covers what each is
 for, the exact commands to run them, how to read a validation failure, and
 how to recognise a test that passes without actually proving anything.
 
@@ -29,44 +29,95 @@ Run the shared package's unit suite:
 pnpm --filter @school/shared test
 ```
 
-### API integration tests
+### API tests
 
-API integration tests exercise anything that crosses HTTP or touches the
-database: a controller wired to a real NestJS application instance, real
-Postgres, a real `supertest` request. They live in `apps/api/test/` as
-`*.e2e-spec.ts`. Reach for one of these when the behaviour you're checking
-only exists once the pieces are wired together — a route returning the
-right status code, a cookie being set, a row actually persisting, one
-user being unable to reach another user's data.
+API tests exercise anything that crosses HTTP or touches the database: the
+real NestJS application, wired exactly as `main.ts` wires it
+(`src/configure-app.ts`), running in the test process against a real
+Postgres. Reach for one of these when the behaviour you're checking only
+exists once the pieces are wired together — a route returning the right
+status code, a cookie being set, a row actually persisting, one user being
+unable to reach another user's data.
 
-Run the whole API integration suite:
+Run the whole API suite:
 
 ```bash
-pnpm --filter @school/api test:e2e
+pnpm --filter @school/api test:api
 ```
 
-This suite talks to a real Postgres database — the one `docker compose up`
-starts, at the address in `TEST_DATABASE_URL` — and applies migrations
-against it before the first test runs. It also runs with `--runInBand`: the
-tests share one database, so they run one at a time rather than in
-parallel.
+The only prerequisite is a running Docker daemon: the suite starts its own
+Postgres container (testcontainers), migrates a template database with the
+project's real migrations, and clones one database per Vitest worker from
+it, so the files run in parallel without seeing each other's rows. It needs
+neither `docker compose up` nor `apps/api/.env`. If testcontainers reports
+`Could not find a working container runtime strategy` (OrbStack, Colima,
+rootless Docker), point it at the socket the Docker CLI uses:
 
-Some flows send email — the password-reset flow, for instance. In
-development and in the integration suite, outgoing mail is sent to
-[Maildev](https://github.com/maildev/maildev) rather than a real inbox.
-Maildev's SMTP listener is what `SMTP_HOST` / `SMTP_PORT` point at, and its
-web UI, where you can read the mail a test or a manual run just sent, is at
-http://localhost:1080.
+```bash
+export DOCKER_HOST=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+```
+
+#### Layout
+
+```
+apps/api/test/
+├── env.ts                  # the only place tests read process.env; imported as #test/env
+├── tsconfig.json           # @src/* and @test/* aliases; `pnpm --filter @school/api typecheck:test`
+└── api/
+    ├── vitest.api.config.mts
+    ├── setup/              # container + template + per-worker DBs; app bootstrap with DI overrides
+    ├── data/               # request payload factories
+    ├── state/              # native builders that register their own cleanup
+    │   └── sql/            # straight-to-database fallbacks, each naming the native method it lacks
+    └── domain/<domain>/<feature>.api.spec.ts
+packages/api-client/        # @school/api-client: the one ApiClient (supertest) + request functions
+docs/test-cases/<domain>/<feature>.md   # the scenarios each spec implements
+```
+
+#### How a test is written
+
+- **State comes from the app's own services**, taken from the running app's
+  DI container: `createUser()` calls `AuthService.register`, `createAddress()`
+  calls `UsersService.createAddress`, `fileReport()` calls
+  `ReportsService.create`. A test never writes rows with Prisma itself.
+  Where the app has no method for something (it never deletes a user and
+  never creates a product), a named fallback in `state/sql/` does it, with a
+  `// native:` comment saying what is missing.
+- **Sessions are issued natively**: `api.setToken(await issueToken(user))`
+  signs the client in through the `access_token` cookie. Signing in over
+  HTTP happens only in the specs of the auth endpoints themselves.
+- **Each test builds its own state and cleans up after itself.** Builders
+  register an undo step; the steps run last-in-first-out when the test
+  finishes, also when it fails, and a failing undo step fails the test. When
+  the request under test creates something, the spec registers its cleanup
+  right after the call, before any `expect`. No `beforeAll` seeding, no
+  shared fixtures.
+- **The action under test is one `api.request(...)`** on a fresh
+  `createApi()` client, which never throws, so status codes, cookies and
+  error bodies can be asserted directly. Mutations also assert the stored
+  result through a native read (`findProfile`, `findAddresses`, `findCart`,
+  `findReport`), and on 401/403 that nothing changed.
+- **List tests look only at data they created**: a category of their own, a
+  unique search term, or their own ids. Never assert a global count.
+- **Mail is faked through DI.** `MailService` is the app's only external
+  service; the suite replaces it, and `sentResetMailTo(email)` reads what
+  the app would have sent. No Maildev is involved.
+- **Imports use aliases**, never relative paths: `@src/*` for application
+  code, `@test/*` for test code, `#test/env`, and `@school/api-client`.
+  `pnpm lint:tests` enforces it.
+- Every spec names its scenarios with stable IDs (`CART-07: …`), listed in
+  `docs/test-cases/<domain>/<feature>.md`. Change the doc and the spec in
+  the same commit.
 
 ### Running a single file
 
-Both `test` and `test:e2e` are thin wrappers around Jest, so a pattern
-after `--` is passed straight through to Jest and matched against test
-file paths:
+Each script passes extra arguments through to its runner, so a path or
+pattern after the script narrows the run:
 
 ```bash
 pnpm --filter @school/api test -- crypto.util.spec.ts
-pnpm --filter @school/api test:e2e -- auth-login.e2e-spec.ts
+pnpm --filter @school/api test:api test/api/domain/cart
+pnpm --filter @school/api test:api -t "CART-07"
 ```
 
 ### Reading a `fieldErrors` response

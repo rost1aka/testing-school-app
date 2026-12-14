@@ -148,7 +148,11 @@ export class AuthService {
     });
   }
 
-  private async issueTokens(
+  /**
+   * Public so the API test suite can sign a user in natively — the same tokens
+   * a sign-in issues — instead of going through POST /auth/login for every actor.
+   */
+  async issueTokens(
     userId: string,
     role: Role,
     prisma: PrismaService | Prisma.TransactionClient = this.prisma,

@@ -1,0 +1,14 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "types": ["node"],
+    "paths": {
+      "@src/*": ["../src/*"],
+      "@test/*": ["./*"]
+    }
+  },
+  "include": ["./**/*.ts", "./**/*.mts"]
+}
