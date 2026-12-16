@@ -4,16 +4,12 @@
 import "./common/load-env";
 
 import { NestFactory } from "@nestjs/core";
-import cookieParser from "cookie-parser";
 import { AppModule } from "./app.module";
-import { AllExceptionsFilter } from "./common/all-exceptions.filter";
 import { resolvePort } from "./common/config";
+import { configureApp } from "./configure-app";
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  app.use(cookieParser());
-  app.useGlobalFilters(new AllExceptionsFilter());
-  app.enableCors({ origin: process.env.APP_URL, credentials: true });
+  const app = configureApp(await NestFactory.create(AppModule));
   // Bind every interface rather than loopback alone: on a hosting platform
   // the router and the health check reach this process from outside its
   // container, and a loopback-only listener is invisible to both.
